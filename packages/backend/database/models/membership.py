@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from packages.backend.database.base import Base, TimestampMixin
@@ -16,6 +16,10 @@ class OrganizationMembership(Base, TimestampMixin):
     __tablename__ = "organization_memberships"
     __table_args__ = (
         UniqueConstraint("organization_id", "user_id", name="uq_membership_org_user"),
+        CheckConstraint(
+            "status IN ('active','suspended','revoked','invited','inactive')",
+            name="ck_membership_status",
+        ),
         Index(
             "ix_membership_org_user",
             "organization_id",

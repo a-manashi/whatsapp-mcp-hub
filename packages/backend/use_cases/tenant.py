@@ -212,9 +212,9 @@ def demote_membership(
         raise AuthorizationError("Users cannot demote their own membership")
     if new_role not in {Role.ADMIN.value, Role.MEMBER.value}:
         raise ConflictError("Invalid organization role")
-    if new_status not in {None, "active", "revoked", "suspended"}:
+    if new_status not in {None, "active", "revoked", "suspended", "inactive"}:
         raise ConflictError("Invalid membership status")
-    becomes_inactive = new_status in {"revoked", "suspended"}
+    becomes_inactive = new_status in {"revoked", "suspended", "inactive"}
     if target.role == Role.OWNER.value:
         active_owners = [
             membership

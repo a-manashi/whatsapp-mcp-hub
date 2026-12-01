@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from packages.backend.database.models import AuthSession, RefreshToken, User
-from packages.backend.security.exceptions import AuthenticationError
+from packages.backend.security.exceptions import AuthenticationError, RefreshTokenReuseError
 from packages.backend.use_cases.auth import authenticate_user, register_user
 from packages.backend.use_cases.refresh import rotate_refresh_token
 from packages.backend.use_cases.audit import write_audit
@@ -23,12 +23,14 @@ def clear_auth_cookies(response: Response) -> None:
     response.delete_cookie(
         settings.refresh_cookie_name,
         path="/api/v1/auth",
+        httponly=True,
         secure=settings.refresh_cookie_secure,
         samesite=settings.refresh_cookie_samesite,
     )
     response.delete_cookie(
         settings.csrf_cookie_name,
         path="/",
+        httponly=False,
         secure=settings.refresh_cookie_secure,
         samesite=settings.refresh_cookie_samesite,
     )
@@ -212,19 +214,26 @@ def refresh(
             session, settings, refresh_cookie
         )
         session.commit()
+    except RefreshTokenReuseError as exc:
+        clear_auth_cookies(response)
+        write_audit(
+            session,
+            action="auth.refresh.reuse",
+            target_type="refresh_token",
+            target_id=exc.refresh_token_id,
+            actor_user_id=exc.user_id,
+            organization_id=exc.organization_id,
+            source_ip=request.client.host if request.client else None,
+            metadata={
+                "session_id": str(exc.session_id),
+                "status": "family_revoked",
+            },
+        )
+        session.commit()
+        raise HTTPException(status_code=401, detail=str(exc))
     except AuthenticationError as exc:
         session.rollback()
         clear_auth_cookies(response)
-        if "reuse" in str(exc).lower():
-            write_audit(
-                session,
-                action="auth.refresh.reuse",
-                target_type="refresh_token",
-                target_id=None,
-                source_ip=request.client.host if request.client else None,
-                metadata={"status": "family_revoked"},
-            )
-            session.commit()
         raise HTTPException(status_code=401, detail=str(exc))
     set_refresh_cookie(response, raw_next)
     return TokenResponse(
@@ -269,8 +278,7 @@ def logout(
     ):
         token.revoked_at = datetime.now(timezone.utc)
     session.commit()
-    response.delete_cookie(get_settings().refresh_cookie_name, path="/api/v1/auth")
-    response.delete_cookie(get_settings().csrf_cookie_name, path="/api/v1/auth")
+    clear_auth_cookies(response)
     return {"logged_out": True}
 
 

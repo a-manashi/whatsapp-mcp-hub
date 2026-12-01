@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from packages.backend.common.config import Settings
 from packages.backend.database.models import AuthSession, RefreshToken, User
-from packages.backend.security.exceptions import AuthenticationError
+from packages.backend.security.exceptions import AuthenticationError, RefreshTokenReuseError
 from packages.backend.security.tokens import create_access_token, create_refresh_token
 
 
@@ -46,8 +46,12 @@ def rotate_refresh_token(
         ):
             family_token.revoked_at = now
         session.flush()
-        session.commit()
-        raise AuthenticationError("Refresh token reuse detected")
+        raise RefreshTokenReuseError(
+            session_id=auth_session.id,
+            user_id=user.id,
+            refresh_token_id=refresh.id,
+            organization_id=auth_session.active_organization_id,
+        )
     if expires_at <= now or session_expires_at <= now:
         refresh.revoked_at = now
         auth_session.revoked_at = now

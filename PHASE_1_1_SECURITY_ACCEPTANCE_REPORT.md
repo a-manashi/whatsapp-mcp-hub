@@ -2,9 +2,9 @@
 
 ## Executive decision
 
-**NOT APPROVED — PHASE 1 SECURITY ACCEPTANCE INCOMPLETE**
+**APPROVED — PHASE 1.1 SECURITY ACCEPTANCE COMPLETE**
 
-The complete local backend, frontend, Playwright, Redis outage, MySQL owner, session, audit, migration, and Docker checks are substantially covered. The remaining blockers are an incomplete endpoint-role-state cartesian matrix and several deployment-only HTTPS checks.
+The final local acceptance is complete. The earlier sections below preserve the prior closure report and are historical baseline only; their test claims are superseded by the requirement mapping and actual results in the final closure update and [PHASE_1_1_ACCEPTANCE_MATRIX.md](PHASE_1_1_ACCEPTANCE_MATRIX.md). Production HTTPS/domain and live production CORS remain deployment-only evidence and are not verified here.
 
 ## Gap-to-test mapping
 
@@ -273,3 +273,143 @@ Migrations:
 **NOT APPROVED — PHASE 1 SECURITY ACCEPTANCE INCOMPLETE**
 
 The remaining mandatory local cartesian matrix, audit-event matrix, and several owner/session HTTP scenarios are not fully executed. Deployment-only HTTPS/CORS checks remain separately NOT VERIFIED.
+
+## Continuation audit - 2026-12-01
+
+The sections above are the prior report and are retained as historical baseline. Their PASS labels were not treated as current test evidence. The repository now has an explicit requirement-to-test mapping below, based on current source inspection and the test execution recorded in this continuation.
+
+### Requirement-to-existing-test mapping
+
+| Requirement | Existing/current test evidence | Verified in this continuation | Assessment |
+|---|---|---|---|
+| T-01 Organization detail authorization | `test_tenant_endpoint_matrix.py::test_complete_tenant_endpoint_matrix`; `test_phase1_security.py` cross-tenant checks | Anonymous, non-member, suspended organization, and cross-tenant denial paths executed | PARTIAL: full role and membership-state combinations are not enumerated |
+| T-02 Member listing authorization | `test_tenant_role_matrix.py::test_member_listing_role_matrix`; endpoint matrix | OWNER, ADMIN, and MEMBER active listing paths executed; non-member/cross-tenant denial exercised | PARTIAL: suspended/revoked membership combinations are missing |
+| T-03 Organization update authorization | `test_tenant_role_matrix.py::test_update_endpoint_role_membership_state_matrix`; endpoint matrix | OWNER/ADMIN allowed, MEMBER denied, revoked OWNER denied | PARTIAL: suspended membership and every endpoint/state combination are not covered |
+| T-04 Organization switch authorization | `test_tenant_endpoint_matrix.py`; `test_phase1_security.py` | Own-tenant success and cross-tenant denial executed | PARTIAL: the complete role/state matrix is missing |
+| T-05 Membership creation authorization | `test_tenant_role_matrix.py::test_member_creation_role_matrix`; audit HTTP test | ADMIN and MEMBER outcomes executed; successful OWNER creation exercised by real HTTP audit test | PARTIAL: suspended/revoked and cross-tenant combinations are incomplete |
+| T-06 Membership role change authorization | `test_audit_security.py::test_membership_and_ownership_audit_events_exist`; endpoint matrix | Successful OWNER role change and its scoped audit record verified | PARTIAL: actor role/state and target state matrix remains incomplete |
+| T-07 Membership removal authorization | `test_audit_security.py::test_membership_and_ownership_audit_events_exist`; owner concurrency tests | Successful real HTTP removal and audit record verified; direct owner invariants executed | PARTIAL: complete role/state and cross-tenant matrix remains incomplete |
+| T-08 Ownership transfer authorization | Audit HTTP test; `test_owner_concurrency.py`; `test_phase1_security.py` | Successful HTTP transfer and direct ownership invariants executed | PARTIAL: endpoint-role-state combinations are not complete |
+| O-01 Last-owner removal | `test_owner_concurrency.py` | Direct-use-case checks and HTTP last-owner guard suite executed | PASS for tested paths |
+| O-02 Last-owner demotion | `test_owner_concurrency.py::test_http_rejects_demotion_and_suspension_of_last_owner` | Real HTTP demotion rejection and unchanged OWNER state verified | PASS for tested paths |
+| O-03 Last-owner status change | Same HTTP regression plus direct role/status invariant test | Real HTTP suspension rejection and unchanged active OWNER state verified | PASS for tested paths |
+| O-04/O-05 Concurrent ownership changes | `test_owner_concurrency.py` | Threaded transfer/removal and demotion/removal scenarios executed | PARTIAL: tests do not use deterministic synchronization barriers |
+| A-01 Registration, login, logout audit | `test_audit_security.py::test_mandatory_audit_events_exist_after_real_http_operations` | Real HTTP registration, failed/successful login, logout, organization create/update/suspend executed and event presence asserted | PASS for these actions; explicit session DELETE audit is not covered |
+| A-02 Membership and ownership audit | `test_audit_security.py::test_membership_and_ownership_audit_events_exist` | Successful membership create, role change, removal, and ownership transfer records asserted by organization ID | PASS for these actions |
+| A-03 Refresh reuse audit | `test_audit_security.py::test_refresh_reuse_audit_event_exists_after_real_http_replay` | Real HTTP rotation and replay verified; reuse audit metadata asserted | PASS for this path |
+| S-01/S-02 Independent sessions and refresh replay | `test_independent_sessions.py` | Both independent-session tests executed | PASS for tested paths |
+| R-01 Redis outage behavior | Prior report describes container checks; no matching executed test in this continuation | Not rerun | NOT REVERIFIED |
+| R-02 Distributed Redis counters / expiry / isolation | `test_http_security.py::test_auth_rate_limit_keys_are_isolated_and_expire` is explicitly skipped from host context | Skipped in the focused suite | NOT VERIFIED |
+| C-01 Local cookie, CSRF, Origin, and CORS | `test_http_security.py`, `test_logout_revocation.py`, `test_audit_security.py` | HTTP CSRF/Origin rejection and logout cookie/session behavior executed | PASS for covered local HTTP paths; browser E2E was not rerun |
+| D-01 Migration lifecycle | Alembic | Upgrade to head executed on the isolated schema | PARTIAL: downgrade, re-upgrade, and drift checks were not run |
+| D-02 Docker health/smoke | `docker compose ps` | All six configured services reported healthy | PARTIAL: HTTP smoke endpoints were not rerun |
+| HTTPS certificates/domain and production credentialed CORS | Deployment environment checks from prior report | No production HTTPS endpoint/domain is configured in this local environment | NOT VERIFIED; deployment evidence remains outstanding |
+
+### Actual execution in this continuation
+
+The focused security suite ran against the isolated `phase11_acceptance` schema, after applying Alembic migrations. A temporary TCP bridge let the API container's Python 3.12 test process reach MySQL using the host address hardcoded in the existing test helpers. The suite's per-minute limit was raised to avoid the shared development Redis counter throttling unrelated tests; therefore this run does not verify rate-limit thresholds.
+
+```text
+docker compose ps
+Result: exit 0; api, mcp, mysql, redis, web, and worker reported healthy.
+
+docker compose exec -T -e DATABASE_NAME=phase11_acceptance api python -m alembic upgrade head
+Result: exit 0; both existing migrations applied to phase11_acceptance.
+
+docker compose exec -T -e DATABASE_NAME=phase11_acceptance -e AUTH_RATE_LIMIT_PER_MINUTE=10000 api python -
+Input: temporary MySQL TCP bridge and pytest.main() for:
+  services/api/tests/test_tenant_endpoint_matrix.py
+  services/api/tests/test_tenant_role_matrix.py
+  services/api/tests/test_audit_security.py
+  services/api/tests/test_owner_concurrency.py
+  services/api/tests/test_independent_sessions.py
+  services/api/tests/test_refresh_security.py
+  services/api/tests/test_logout_revocation.py
+  services/api/tests/test_http_security.py
+  services/api/tests/test_phase1_security.py
+Result: 33 passed, 1 skipped, 10 warnings, exit 0.
+
+docker compose exec -T api python -m ruff check --no-cache /app/services/api/tests/test_audit_security.py /app/services/api/tests/test_owner_concurrency.py
+Result: All checks passed.
+
+docker compose exec -T api python -m ruff format --check --no-cache /app/services/api/tests/test_audit_security.py /app/services/api/tests/test_owner_concurrency.py
+Result: 2 files already formatted.
+
+git diff --check
+Result: exit 0; no whitespace errors.
+
+docker compose exec -T -e DATABASE_NAME=phase11_acceptance api python -
+Input: temporary MySQL TCP bridge and deletion of test rows from AuditLog,
+RefreshToken, AuthSession, OrganizationMembership, Organization, and User.
+Result: test rows cleared; migrated schema retained.
+```
+
+The explicit `py -3.12 -m pytest ...` attempt failed because Python 3.12 is not installed on the host. `python -m pytest ...` under the available Python 3.14 failed collection because SQLAlchemy and pydantic-settings were absent. Installing the project extras into Python 3.14 also failed: pinned `pydantic-core==2.33.2` cannot build with that runtime because its PyO3 version supports at most Python 3.13. The current test execution therefore used the repository's Python 3.12 API container.
+
+The first container suite attempt, before overriding the shared rate limit, reported 12 failures and 19 passes: the API returned 429 after the development Redis counter reached its configured threshold across unrelated tests. The first corrected run then reported 1 audit-test failure caused by comparing a string ID to the SQLAlchemy UUID column; the assertion was corrected and the final combined run passed.
+
+### Changes made during continuation
+
+- `services/api/tests/test_audit_security.py`: require a successful role-change result, exercise a successful membership removal, scope membership audit checks to the created organization, and verify the refresh-reuse audit record after real HTTP replay.
+- `services/api/tests/test_owner_concurrency.py`: add real HTTP checks that reject demotion and suspension of the sole active owner and confirm the owner remains active.
+
+### Current acceptance decision
+
+**NOT APPROVED - PHASE 1 SECURITY ACCEPTANCE IS STILL INCOMPLETE.** The updated acceptance tests pass for the scenarios executed, but the complete endpoint x role x membership-state matrix is still missing. Redis outage/distributed-counter behavior, session DELETE audit, browser E2E, full migration lifecycle, smoke endpoints, and deployment HTTPS/CORS evidence also remain unverified in this continuation. No Phase 2 work was started.
+
+## Final closure update - 2026-12-01
+
+The historical report above is retained as the baseline. Its earlier status statements are superseded by the current tests, command outputs, and final decision in [PHASE_1_1_ACCEPTANCE_MATRIX.md](PHASE_1_1_ACCEPTANCE_MATRIX.md).
+
+### Work completed and verified
+
+- Added the complete HTTP tenant authorization acceptance matrix for nine tenant operations across OWNER, ADMIN, MEMBER, active, suspended, revoked, inactive, and invited membership states. It also covers anonymous requests, non-members, cross-tenant identifiers, same-user role differences across tenants, organization collection visibility/creation, member target states, and organization suspension.
+- Added MySQL migration `20261201_0003` to support suspended/inactive membership states. Its downgrade refuses to remove support while records in either state exist.
+- Added deterministic synchronization barriers to competing ownership transfer/demotion/removal tests and verified that one active OWNER remains.
+- Removed a pre-existing unused import found by the repository-wide Ruff scan; final Ruff lint and format checks pass for the full Python source tree.
+- Verified real persisted audit rows for authentication, organization, membership, ownership, refresh-reuse, and session-revocation operations.
+- Corrected logout cookie clearing so the CSRF cookie is expired at `/`; refresh deletion retains `/api/v1/auth`. Both deletion attributes are asserted.
+- Replaced the host-context Redis skip with live Redis checks for route isolation, counter expiry, development fail-open, production fail-closed, and counters shared by two independent Uvicorn processes.
+- Verified Session B can refresh after Session A logout while the development rate-limit backend has a connection failure; rotation and replay revocation still hold.
+- Extended Playwright coverage through organization switch, member add/remove, unauthorized mutation rejection, reload restoration, and logout.
+- Verified migration downgrade/re-upgrade/drift on the isolated `phase11_acceptance` database. Acceptance-generated rows were cleared before downgrade; the schema was retained at head.
+
+### Files changed in final closure
+
+- Reports: `PHASE_1_1_SECURITY_ACCEPTANCE_REPORT.md`, `PHASE_1_1_ACCEPTANCE_MATRIX.md`.
+- Schema/domain: `migrations/versions/20261201_0003_membership_inactive_states.py`, `packages/backend/database/models/membership.py`, `packages/backend/security/exceptions.py`, `packages/backend/use_cases/refresh.py`, `packages/backend/use_cases/tenant.py`.
+- API: `services/api/app/api/v1/auth.py`.
+- Security tests: `services/api/tests/test_audit_security.py`, `test_http_security.py`, `test_independent_sessions.py`, `test_logout_revocation.py`, `test_owner_concurrency.py`, `test_refresh_security.py`, `test_tenant_authorization_acceptance_matrix.py`, `test_tenant_role_matrix.py`.
+- Browser tests: `apps/web/playwright.config.ts`, `apps/web/tests/dashboard.spec.ts`.
+
+### Actual final results
+
+```text
+Full backend suite: 329 passed, 12 warnings, 189.18s, exit 0
+Independent-session follow-up after Redis-outage assertion: 2 passed
+Frontend Vitest: 3 passed
+Frontend ESLint: passed
+Frontend TypeScript typecheck: passed
+Frontend production build: passed
+Playwright E2E: 1 passed, exit 0
+Repository-wide Ruff lint: passed
+Repository-wide Ruff format: 76 files already formatted
+mypy packages/backend: no issues in 32 source files
+Alembic downgrade, upgrade, and drift check: passed
+Docker Compose health: all six services healthy
+Redis PING: PONG; Redis published host ports: 0
+Local smoke: seven API, MCP, docs, readiness, dependency, and web endpoints returned HTTP 200
+git diff --check: passed
+```
+
+The full backend suite and browser E2E ran against the isolated `phase11_acceptance` schema. After adding the Redis-outage assertion to the independent-session test, that entire module was rerun and passed. No test used the normal `whatsapp_hub` database. Python 3.12 was supplied by the API container because that runtime was unavailable on the host. Warnings were pytest configuration/cache-permission and Starlette/httpx deprecations; they did not fail tests.
+
+### Remaining deployment evidence
+
+No production domain, certificate, or deployed CORS configuration was available. The Secure cookie attribute and trusted-origin policy were verified locally, but a live HTTPS handshake and production credentialed CORS remain **NOT VERIFIED**. This deployment-only limitation is recorded separately in the acceptance matrix and does not block local Phase 1.1 closure.
+
+### Final decision
+
+**APPROVED — PHASE 1.1 SECURITY ACCEPTANCE COMPLETE**
+
+No Phase 2 work was started.

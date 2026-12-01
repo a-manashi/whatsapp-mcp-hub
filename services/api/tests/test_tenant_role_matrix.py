@@ -12,7 +12,6 @@ from packages.backend.database.models import (
     User,
 )
 from packages.backend.database.session import build_database_url, create_session_factory
-from packages.backend.security.passwords import hash_password
 from services.api.app.main import create_app
 
 

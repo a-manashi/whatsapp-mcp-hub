@@ -1,12 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Barrier
 
 from sqlalchemy import delete, select
 
 from packages.backend.common.config import get_settings
 from packages.backend.database.models import AuditLog, AuthSession, RefreshToken, User
 from packages.backend.database.session import build_database_url, create_session_factory
-from packages.backend.security.exceptions import AuthenticationError
+from packages.backend.security.exceptions import AuthenticationError, RefreshTokenReuseError
 from packages.backend.security.passwords import hash_password
 from packages.backend.security.tokens import create_access_token, decode_access_token
 from packages.backend.use_cases.auth import authenticate_user
@@ -78,9 +79,9 @@ def test_refresh_rotation_reuse_and_session_revocation() -> None:
         try:
             rotate_refresh_token(session, settings, raw_refresh)
             raise AssertionError("consumed refresh token was accepted")
-        except AuthenticationError as exc:
-            assert "reuse" in str(exc).lower()
-            session.rollback()
+        except RefreshTokenReuseError as exc:
+            assert exc.session_id == session_id
+            session.commit()
 
     with factory() as session:
         revoked = session.get(AuthSession, session_id)
@@ -98,15 +99,20 @@ def test_refresh_rotation_reuse_and_session_revocation() -> None:
 
 def test_concurrent_refresh_only_one_request_succeeds() -> None:
     factory = make_factory()
-    _, _, raw_refresh = create_user_and_login(factory)
+    _, session_id, raw_refresh = create_user_and_login(factory)
     settings = get_settings()
+    barrier = Barrier(2)
 
     def rotate_one() -> str:
         with factory() as session:
             try:
+                barrier.wait(timeout=10)
                 _, _, raw_next, _ = rotate_refresh_token(session, settings, raw_refresh)
                 session.commit()
                 return "success"
+            except RefreshTokenReuseError:
+                session.commit()
+                return "reuse"
             except AuthenticationError as exc:
                 session.rollback()
                 return str(exc)
@@ -115,7 +121,11 @@ def test_concurrent_refresh_only_one_request_succeeds() -> None:
         results = list(executor.map(lambda _: rotate_one(), range(2)))
 
     assert results.count("success") == 1
-    assert sum(result != "success" for result in results) == 1
+    assert results.count("reuse") == 1
+    with factory() as session:
+        auth_session = session.get(AuthSession, session_id)
+        assert auth_session is not None
+        assert auth_session.revoked_at is not None
 
 
 def test_invalid_expired_revoked_and_logout_refreshes_are_rejected() -> None:

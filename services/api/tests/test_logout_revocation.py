@@ -1,11 +1,13 @@
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+import pytest
 from sqlalchemy import select
 
-from packages.backend.common.config import get_settings
+from packages.backend.common.config import Settings, get_settings
 from packages.backend.database.models import AuthSession, RefreshToken, User
 from packages.backend.database.session import build_database_url, create_session_factory
+from services.api.app.api.v1 import auth
 from services.api.app.main import create_app
 
 
@@ -59,10 +61,17 @@ def test_logout_revokes_access_session_and_refresh_family() -> None:
         },
     )
     assert logout.status_code == 200
-    set_cookie = logout.headers.get("set-cookie", "")
-    assert "whatsapp_refresh=" in set_cookie
-    assert "whatsapp_csrf=" in set_cookie
-    assert "Max-Age=0" in set_cookie or "expires=" in set_cookie.lower()
+    set_cookies = logout.headers.get_list("set-cookie")
+    refresh_cookie = next(value for value in set_cookies if value.startswith("whatsapp_refresh="))
+    csrf_cookie = next(value for value in set_cookies if value.startswith("whatsapp_csrf="))
+    assert "path=/api/v1/auth" in refresh_cookie.lower()
+    assert "path=/" in csrf_cookie.lower()
+    assert "max-age=0" in refresh_cookie.lower() or "expires=" in refresh_cookie.lower()
+    assert "max-age=0" in csrf_cookie.lower() or "expires=" in csrf_cookie.lower()
+    assert "httponly" in refresh_cookie.lower()
+    assert "httponly" not in csrf_cookie.lower()
+    assert "samesite=lax" in refresh_cookie.lower()
+    assert "samesite=lax" in csrf_cookie.lower()
 
     old_me = client.get("/api/v1/auth/me", headers=headers)
     assert old_me.status_code == 401
@@ -83,3 +92,38 @@ def test_logout_revokes_access_session_and_refresh_family() -> None:
                 ).all()
                 assert tokens
                 assert all(token.revoked_at is not None for token in tokens)
+
+
+def test_secure_auth_cookie_attributes_when_secure_mode_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(refresh_cookie_secure=True)
+    monkeypatch.setattr(auth, "get_settings", lambda: settings)
+    client = TestClient(create_app())
+    email = f"secure-cookie-{uuid4().hex}@example.com"
+    register = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": email,
+            "password": "StrongPassword123",
+            "first_name": "Secure",
+            "last_name": "Cookie",
+        },
+    )
+    assert register.status_code == 201
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "StrongPassword123"},
+    )
+    assert login.status_code == 200
+    cookies = login.headers.get_list("set-cookie")
+    refresh_cookie = next(value for value in cookies if value.startswith("whatsapp_refresh="))
+    csrf_cookie = next(value for value in cookies if value.startswith("whatsapp_csrf="))
+    assert "secure" in refresh_cookie.lower()
+    assert "httponly" in refresh_cookie.lower()
+    assert "path=/api/v1/auth" in refresh_cookie.lower()
+    assert "samesite=lax" in refresh_cookie.lower()
+    assert "secure" in csrf_cookie.lower()
+    assert "httponly" not in csrf_cookie.lower()
+    assert "path=/" in csrf_cookie.lower()
+    assert "samesite=lax" in csrf_cookie.lower()
